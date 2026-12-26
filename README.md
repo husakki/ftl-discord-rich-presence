@@ -6,7 +6,6 @@ Show your live **FTL** ship, sector progress, difficulty, and full-run timer on 
 
 ![Linux](https://img.shields.io/badge/platform-Linux%20(Proton%20%26%20Native)-blue?style=flat-square)
 ![Zero Dependencies](https://img.shields.io/badge/dependencies-none%20(built--in%20Python%203)-3776AB?style=flat-square)
-![Mod Safe](https://img.shields.io/badge/mods-compatible-brightgreen?style=flat-square)
 
 <table>
   <tr>
