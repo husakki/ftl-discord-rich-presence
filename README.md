@@ -27,6 +27,7 @@ Show your live **FTL** ship, sector progress, difficulty, and full-run timer on 
 ## Install
 
 ### Option 1: Background service
+
 Runs quietly in the background and activates automatically whenever you launch FTL.
 
 ```bash
@@ -36,6 +37,7 @@ cd ftl-discord-rich-presence
 ```
 
 ### Option 2: Steam Launch Option (no background service)
+
 Runs only while FTL is open and exits immediately when you close the game.
 
 ```bash
@@ -50,7 +52,11 @@ Then set FTL's Steam Launch Options (**Right-click FTL → Properties → Launch
 ~/.local/bin/ftl-discord-rpc --wrap -- %command%
 ```
 
-**Uninstall:** `./install.sh --uninstall`
+## Uninstall
+
+```bash
+./install.sh --uninstall
+```
 
 ## Ship Artwork
 
