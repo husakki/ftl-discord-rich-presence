@@ -1,24 +1,34 @@
-# FTL: Faster Than Light — Discord Rich Presence (Linux)
+<div align="center">
 
-Zero-dependency Python 3 daemon that shows your live **FTL: Faster Than Light** ship, sector (`N/8`), difficulty/AE mode, elapsed run timer, and a **View on Steam** button in Discord on Linux (Steam Proton & native Linux).
+# FTL: Faster Than Light — Discord Rich Presence
 
-## How It Works (Mod-Safe)
+Show your live **FTL** ship, sector progress, difficulty, and full-run timer on Discord for Linux.
 
-- **Zero game hooks or memory patching**: FTL writes `continue.sav` on every beacon jump, sector transition, and Save & Quit, and deletes it on death/victory/new game.
-- **Compatible with cosmetic/QoL mods**: Because `.ftl` mods only patch game assets/XML and this daemon only reads `continue.sav` + `/proc`, it works safely alongside standard mods and Proton (`FTLGame.exe`) without needing Hyperspace or downgrading FTL.
-- **Pure Python 3 stdlib**: Talks directly to Discord's local Unix IPC socket (`/run/user/$UID/discord-ipc-*`, Flatpak, Vesktop, Equibop, Snap, `/tmp`) with no external `pip` packages or virtualenvs required.
+![Linux](https://img.shields.io/badge/platform-Linux%20(Proton%20%26%20Native)-blue?style=flat-square)
+![Zero Dependencies](https://img.shields.io/badge/dependencies-none%20(built--in%20Python%203)-3776AB?style=flat-square)
+![Mod Safe](https://img.shields.io/badge/mods-compatible-brightgreen?style=flat-square)
 
-### Discord Presence Layout
+<table>
+  <tr>
+    <td align="center"><img src="assets/preview_menu.png" alt="FTL Discord Rich Presence in Main Menu / Hangar" width="320" /><br /><sub><b>Main Menu</b></sub></td>
+    <td align="center"><img src="assets/preview_ingame.png" alt="FTL Discord Rich Presence in an active run with Kestrel Type A" width="320" /><br /><sub><b>In Run</b></sub></td>
+  </tr>
+</table>
 
-- **Title**: `FTL: Faster Than Light`
-- **Line 2 (`details`)**: `<Ship> Type <Layout>` (e.g. `Kestrel Type B`)
-- **Line 3 (`state`)**: `<Sector Name> (<N>/8) | <Difficulty>` (e.g. `Civilian Sector (1/8) | Normal`)
-- **Images (in-run)**: Per-ship hull sprite (all 28 vanilla + AE cruisers, bundled in `assets/ships/` and hosted via GitHub raw URLs as 512×512 PNGs composited on faction-matched FTL starfield backgrounds) as the large image (hover: `<Ship> Type <Layout> — <Ship Name> (<Difficulty> • AE)`), with no small badge. Unknown modded ships fall back to the FTL logo as the large image.
-- **Timer**: Elapsed run time (resets on new run or FTL launch)
-- **Button**: `View on Steam`
-- **Main Menu / Hangar** (FTL running, no `continue.sav`): `In Hangar / Main Menu` / `Preparing for launch` with the FTL logo as the large image (no small badge).
+</div>
+
+## What It Shows
+
+- **Your ship & layout** — displays your current cruiser (`Kestrel Type A`, `Engi Type C`, etc.) with custom faction-matched FTL starfield artwork for all 28 vanilla & AE ships (unknown modded ships fall back to the FTL logo).
+- **Sector & difficulty** — live sector name, progress out of 8, and difficulty (e.g. `Civilian Sector (1/8) | Normal`).
+- **Full-run timer** — counts from the start of your run all the way through every sector until victory, death, or a new run (not per-sector; in the main menu it shows time since launch).
+- **View on Steam** button so friends can jump straight to the game page.
+- **Zero dependencies & mod-safe** — uses only built-in Python 3 with no extra packages to install, and works automatically on Steam Proton and native Linux (standard Discord, Flatpak, Vesktop, Equibop, and Snap).
 
 ## Install
+
+### Option 1: Background service
+Runs quietly in the background and activates automatically whenever you launch FTL.
 
 ```bash
 git clone https://github.com/husakki/ftl-discord-rich-presence.git
@@ -26,42 +36,71 @@ cd ftl-discord-rich-presence
 ./install.sh
 ```
 
-This symlinks `ftl-discord-rpc` into `~/.local/bin/ftl-discord-rpc`, installs `~/.config/systemd/user/ftl-discord-rpc.service`, and enables/starts the user service.
-
-Check status or logs:
-
-```bash
-systemctl --user status ftl-discord-rpc.service
-journalctl --user -u ftl-discord-rpc.service -f
-```
-
-## Uninstall
+### Option 2: Steam Launch Option (no background service)
+Runs only while FTL is open and exits immediately when you close the game.
 
 ```bash
-./install.sh --uninstall
+git clone https://github.com/husakki/ftl-discord-rich-presence.git
+cd ftl-discord-rich-presence
+./install.sh --no-service
 ```
 
-## CLI Usage
+Then set FTL's Steam Launch Options (**Right-click FTL → Properties → Launch Options**) to:
 
-```bash
-ftl-discord-rpc --test-save /path/to/continue.sav   # Parse save and print JSON payload
-ftl-discord-rpc --once --dry-run                    # Single poll, print payload without Discord IPC
-ftl-discord-rpc --debug                             # Run foreground with verbose logging
+```text
+~/.local/bin/ftl-discord-rpc --wrap -- %command%
 ```
 
-## Configuration
+**Uninstall:** `./install.sh --uninstall`
 
-Optional config file: `~/.config/ftl-rpc/config.json`
+## Ship Artwork
+
+All **28 vanilla + AE cruisers** are bundled in `assets/ships/` on faction-matched FTL starfield backgrounds:
+
+<div align="center">
+<table>
+  <tr>
+    <td align="center"><img src="assets/ships/PLAYER_SHIP_HARD.png" alt="Kestrel Type A" width="96" /><br /><sub>Kestrel A</sub></td>
+    <td align="center"><img src="assets/ships/PLAYER_SHIP_HARD_2.png" alt="Kestrel Type B" width="96" /><br /><sub>Kestrel B</sub></td>
+    <td align="center"><img src="assets/ships/PLAYER_SHIP_CIRCLE.png" alt="Engi Type A" width="96" /><br /><sub>Engi A</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="assets/ships/PLAYER_SHIP_ENERGY.png" alt="Zoltan Type A" width="96" /><br /><sub>Zoltan A</sub></td>
+    <td align="center"><img src="assets/ships/PLAYER_SHIP_MANTIS.png" alt="Mantis Type A" width="96" /><br /><sub>Mantis A</sub></td>
+    <td align="center"><img src="assets/ships/PLAYER_SHIP_ROCK.png" alt="Rock Type A" width="96" /><br /><sub>Rock A</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="assets/ships/PLAYER_SHIP_STEALTH.png" alt="Stealth Type A" width="96" /><br /><sub>Stealth A</sub></td>
+    <td align="center"><img src="assets/ships/PLAYER_SHIP_ANAEROBIC.png" alt="Lanius Type A" width="96" /><br /><sub>Lanius A</sub></td>
+    <td align="center"><img src="assets/ships/PLAYER_SHIP_CRYSTAL.png" alt="Crystal Type A" width="96" /><br /><sub>Crystal A</sub></td>
+  </tr>
+</table>
+</div>
+
+## FAQ / Good to Know
+
+- **Does it touch game files or memory?** No — it only reads FTL's `continue.sav` file when the game saves at beacons, so it won't interfere with mods or require downgrading FTL.
+- **Windows support?** Planned — see [Issue #1](https://github.com/husakki/ftl-discord-rich-presence/issues/1).
+
+<details>
+<summary><b>Optional configuration (only needed for custom setups)</b></summary>
+
+Most players don't need any config. Create `~/.config/ftl-rpc/config.json` only if your save file is in a custom non-Steam folder or you want to change the poll rate or Discord app ID:
 
 ```json
 {
-  "client_id": "363414030188150801",
-  "save_path": "/path/to/steamapps/compatdata/212680/pfx/drive_c/users/steamuser/Documents/My Games/FasterThanLight/continue.sav",
-  "steam_url": "https://store.steampowered.com/app/212680/FTL_Faster_Than_Light/",
-  "button_label": "View on Steam",
-  "large_image": "https://cdn.discordapp.com/app-icons/363414030188150801/6bb701757ad6232284893750cb3c5d08.png?size=512",
-  "poll_interval": 2.0
+  "save_path": "/path/to/FasterThanLight/continue.sav",
+  "poll_interval": 2.0,
+  "client_id": "363414030188150801"
 }
 ```
 
-Precedence: environment variables (`FTL_DISCORD_CLIENT_ID`, `FTL_SAVE_PATH`) > `~/.config/ftl-rpc/config.json` > built-in defaults & Steam Proton/native save auto-discovery.
+Useful commands for troubleshooting:
+
+```bash
+systemctl --user status ftl-discord-rpc.service      # Check service status
+journalctl --user -u ftl-discord-rpc.service -f      # Follow live logs
+ftl-discord-rpc --once --dry-run                     # Print current payload without Discord
+```
+
+</details>
