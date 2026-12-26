@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import signal
 import struct
+import subprocess
 import sys
 import time
 from typing import Any, Callable
@@ -272,9 +273,11 @@ class FtlRpcDaemon:
         self._last_beacons = state.beacons_explored
         return self._run_start_ts
 
-    def poll_once(self) -> dict[str, Any] | None:
+    def poll_once(self, fallback_pid: int | None = None) -> dict[str, Any] | None:
         """Execute one poll cycle. Returns the current activity dict (or None if FTL not running)."""
         ftl_pid = self._find_pid()
+        if ftl_pid is None:
+            ftl_pid = fallback_pid
 
         if ftl_pid is None:
             if self._ftl_running:
@@ -332,6 +335,50 @@ class FtlRpcDaemon:
                 self.ipc.close()
         self._reset_session()
 
+    def run_wrapped(self, cmd: list[str]) -> int:
+        """Spawn a command, maintain Discord Rich Presence until it exits, then clean up."""
+        if not cmd:
+            raise ValueError("Wrapped command must not be empty")
+
+        logger.info(
+            "Launching wrapped command (%s) with FTL Discord RPC (client_id=%s, save_path=%s, poll=%.1fs)",
+            cmd[0],
+            self.config.client_id,
+            self.config.save_path,
+            self.config.poll_interval,
+        )
+        proc = subprocess.Popen(cmd)
+        try:
+            while not self._stop_requested and proc.poll() is None:
+                self.poll_once(fallback_pid=proc.pid)
+                if self._stop_requested or proc.poll() is not None:
+                    break
+                deadline = time.monotonic() + self.config.poll_interval
+                while not self._stop_requested:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    try:
+                        proc.wait(timeout=min(remaining, 0.2))
+                        break
+                    except subprocess.TimeoutExpired:
+                        continue
+        finally:
+            if proc.poll() is None:
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=5.0)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+                except OSError:
+                    pass
+            self.shutdown()
+
+        returncode = proc.returncode if proc.returncode is not None else 0
+        logger.info("Wrapped command exited with code %d", returncode)
+        return returncode
+
     def run(self, once: bool = False) -> int:
         """Run the polling loop until stopped (or once if once=True)."""
         if once:
@@ -376,16 +423,40 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Parse a continue.sav file, print the parsed state and Rich Presence JSON, and exit.",
     )
     parser.add_argument(
+        "--wrap",
+        action="store_true",
+        help="Run a wrapped command (e.g. Steam %%command%%) and exit cleanly when it finishes.",
+    )
+    parser.add_argument(
         "--debug",
         action="store_true",
         help="Enable debug logging.",
     )
+    parser.add_argument(
+        "wrap_cmd",
+        nargs=argparse.REMAINDER,
+        metavar="COMMAND",
+        help="Command to execute when --wrap is specified (optional leading -- is stripped).",
+    )
     return parser
+
+
+def _normalize_wrap_cmd(raw_cmd: list[str]) -> list[str]:
+    """Strip an optional leading '--' separator from wrapped command arguments."""
+    if raw_cmd and raw_cmd[0] == "--":
+        return raw_cmd[1:]
+    return list(raw_cmd)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
+
+    wrap_cmd = _normalize_wrap_cmd(args.wrap_cmd)
+    if args.wrap and not wrap_cmd:
+        parser.error("--wrap requires a command to run (e.g. --wrap -- %command%)")
+    if not args.wrap and args.wrap_cmd:
+        parser.error(f"unrecognized arguments: {' '.join(args.wrap_cmd)}")
 
     logging.basicConfig(
         level=logging.DEBUG if args.debug else logging.INFO,
@@ -414,6 +485,13 @@ def main(argv: list[str] | None = None) -> int:
 
     signal.signal(signal.SIGINT, _handle_signal)
     signal.signal(signal.SIGTERM, _handle_signal)
+
+    if args.wrap:
+        try:
+            return daemon.run_wrapped(wrap_cmd)
+        except FileNotFoundError as exc:
+            logger.error("Wrapped command not found: %s", exc)
+            return 127
 
     return daemon.run(once=args.once)
 

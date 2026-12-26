@@ -10,22 +10,27 @@ UNIT_DEST="${UNIT_DIR}/${UNIT_NAME}"
 
 DRY_RUN=0
 UNINSTALL=0
+NO_SERVICE=0
 
 for arg in "$@"; do
     case "$arg" in
         --dry-run)
             DRY_RUN=1
             ;;
+        --no-service)
+            NO_SERVICE=1
+            ;;
         --uninstall)
             UNINSTALL=1
             ;;
         -h|--help)
             cat <<'EOF'
-Usage: ./install.sh [--dry-run] [--uninstall]
+Usage: ./install.sh [--no-service] [--dry-run] [--uninstall]
 
 Options:
-  --dry-run    Print actions without modifying files or systemd state
-  --uninstall  Disable/stop the systemd user service and remove installed files
+  --no-service  Install ~/.local/bin/ftl-discord-rpc only (no background service)
+  --dry-run     Print actions without modifying files or systemd state
+  --uninstall   Disable/stop the systemd user service and remove installed files
 EOF
             exit 0
             ;;
@@ -54,6 +59,28 @@ if [[ "$UNINSTALL" -eq 1 ]]; then
     run rm -f "${UNIT_DEST}" "${BIN_LINK}"
     run systemctl --user daemon-reload
     echo "Uninstalled ftl-discord-rpc."
+    exit 0
+fi
+
+if [[ "$NO_SERVICE" -eq 1 ]]; then
+    echo "Installing ftl-discord-rpc CLI from ${SCRIPT_DIR} (without background service)..."
+    run chmod +x "${SCRIPT_DIR}/ftl-discord-rpc"
+    run mkdir -p "${BIN_DIR}"
+    run ln -sfn "${SCRIPT_DIR}/ftl-discord-rpc" "${BIN_LINK}"
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+        echo "[dry-run] systemctl --user disable --now ${UNIT_NAME}"
+        echo "[dry-run] rm -f ${UNIT_DEST}"
+        echo "[dry-run] systemctl --user daemon-reload"
+    else
+        systemctl --user disable --now "${UNIT_NAME}" 2>/dev/null || true
+        if [[ -f "${UNIT_DEST}" ]]; then
+            rm -f "${UNIT_DEST}"
+            systemctl --user daemon-reload 2>/dev/null || true
+        fi
+    fi
+    echo "Installed ${BIN_LINK} (no background service)."
+    echo "Set FTL's Steam Launch Options to:"
+    echo "  ~/.local/bin/ftl-discord-rpc --wrap -- %command%"
     exit 0
 fi
 

@@ -60,9 +60,12 @@ from ftl_rpc.config import (
 )
 from ftl_rpc.daemon import (
     FtlRpcDaemon,
+    _normalize_wrap_cmd,
+    build_arg_parser,
     build_menu_activity,
     build_run_activity,
     find_ftl_pid,
+    main as daemon_main,
     read_save_state,
 )
 from ftl_rpc.discord_ipc import (
@@ -600,6 +603,72 @@ class TestFtlRpcDaemon(unittest.TestCase):
             self.assertIsNone(act7)
             self.assertEqual(fake_ipc.cleared, 1)
             self.assertEqual(fake_ipc.closed, 1)
+
+    def test_wrap_mode_exit_code_and_cleanup(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sav = Path(tmp) / "continue.sav"
+            cfg = Config(save_path=sav, poll_interval=0.05)
+            fake_ipc = _FakeIPC()
+
+            daemon = FtlRpcDaemon(
+                cfg,
+                ipc=fake_ipc,  # type: ignore[arg-type]
+                proc_finder=lambda: None,
+            )
+
+            rc = daemon.run_wrapped([sys.executable, "-c", "import time; time.sleep(0.08)"])
+            self.assertEqual(rc, 0)
+            self.assertGreaterEqual(len(fake_ipc.sent_activities), 2)
+            # First sent activity is Main Menu while wrapped command is running
+            first_act, first_pid = fake_ipc.sent_activities[0]
+            self.assertIsNotNone(first_act)
+            self.assertEqual(first_act["details"], "In Hangar / Main Menu")  # type: ignore[index]
+            self.assertIsNotNone(first_pid)
+            # On child exit, activity is cleared and IPC closed
+            self.assertEqual(fake_ipc.cleared, 1)
+            self.assertEqual(fake_ipc.closed, 1)
+
+    def test_wrap_mode_propagates_nonzero_exit_code(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sav = Path(tmp) / "continue.sav"
+            cfg = Config(save_path=sav, poll_interval=0.05)
+            fake_ipc = _FakeIPC()
+
+            daemon = FtlRpcDaemon(
+                cfg,
+                ipc=fake_ipc,  # type: ignore[arg-type]
+                proc_finder=lambda: None,
+            )
+
+            rc = daemon.run_wrapped(
+                [sys.executable, "-c", "import sys, time; time.sleep(0.08); sys.exit(42)"]
+            )
+            self.assertEqual(rc, 42)
+            self.assertEqual(fake_ipc.cleared, 1)
+            self.assertEqual(fake_ipc.closed, 1)
+
+    def test_wrap_cli_arg_parsing_and_dry_run(self) -> None:
+        parser = build_arg_parser()
+
+        ns_with_sep = parser.parse_args(["--wrap", "--", "echo", "-n", "hello"])
+        self.assertTrue(ns_with_sep.wrap)
+        self.assertEqual(_normalize_wrap_cmd(ns_with_sep.wrap_cmd), ["echo", "-n", "hello"])
+
+        ns_without_sep = parser.parse_args(["--wrap", "echo", "-n", "hello"])
+        self.assertTrue(ns_without_sep.wrap)
+        self.assertEqual(_normalize_wrap_cmd(ns_without_sep.wrap_cmd), ["echo", "-n", "hello"])
+
+        rc = daemon_main(
+            [
+                "--dry-run",
+                "--wrap",
+                "--",
+                sys.executable,
+                "-c",
+                "import sys, time; time.sleep(0.05); sys.exit(7)",
+            ]
+        )
+        self.assertEqual(rc, 7)
 
 
 if __name__ == "__main__":
