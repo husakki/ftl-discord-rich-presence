@@ -134,10 +134,7 @@ def build_run_activity(
     ship_img = get_ship_image_url(state.ship_blueprint_id)
 
     if ship_img is not None:
-        ship_text = (
-            f"{ship_short} Type {state.ship_type} — {state.ship_name} "
-            f"({state.difficulty}{ae_suffix})"
-        )
+        ship_text = f"{ship_short} Type {state.ship_type} — {state.ship_name}"
         if len(ship_text) > 128:
             ship_text = ship_text[:127] + "…"
         if config.icon_style == ICON_STYLE_SHIP_BADGE:

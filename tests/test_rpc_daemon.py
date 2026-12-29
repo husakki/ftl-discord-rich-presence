@@ -409,9 +409,7 @@ class TestPayloadFormatting(unittest.TestCase):
         self.assertEqual(act["state"], "Civilian Sector (1/8) | Normal")
         self.assertEqual(act["timestamps"], {"start": 1700000000})
         self.assertEqual(act["assets"]["large_image"], SHIP_IMAGE_URLS["PLAYER_SHIP_HARD"])
-        self.assertEqual(
-            act["assets"]["large_text"], "Kestrel Type A — The Kestrel (Normal • AE)"
-        )
+        self.assertEqual(act["assets"]["large_text"], "Kestrel Type A — The Kestrel")
         self.assertNotIn("small_image", act["assets"])
         self.assertNotIn("small_text", act["assets"])
         self.assertEqual(
@@ -435,9 +433,7 @@ class TestPayloadFormatting(unittest.TestCase):
         self.assertEqual(
             act_classic["assets"]["large_image"], SHIP_IMAGE_URLS["PLAYER_SHIP_CIRCLE_3"]
         )
-        self.assertEqual(
-            act_classic["assets"]["large_text"], "Engi Type C — Tetragon (Hard)"
-        )
+        self.assertEqual(act_classic["assets"]["large_text"], "Engi Type C — Tetragon")
         self.assertNotIn("small_image", act_classic["assets"])
         self.assertNotIn("small_text", act_classic["assets"])
 
@@ -486,9 +482,7 @@ class TestPayloadFormatting(unittest.TestCase):
         self.assertEqual(act["assets"]["large_image"], DEFAULT_LARGE_IMAGE)
         self.assertEqual(act["assets"]["large_text"], "FTL: Faster Than Light (Normal • AE)")
         self.assertEqual(act["assets"]["small_image"], SHIP_IMAGE_URLS["PLAYER_SHIP_HARD"])
-        self.assertEqual(
-            act["assets"]["small_text"], "Kestrel Type A — The Kestrel (Normal • AE)"
-        )
+        self.assertEqual(act["assets"]["small_text"], "Kestrel Type A — The Kestrel")
 
         # Long ship name truncated in small_text
         state_long = _sample_state(ship_name="Y" * 150)
