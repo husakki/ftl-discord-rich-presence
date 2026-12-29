@@ -12,8 +12,8 @@ Show your live **FTL** ship, sector progress, difficulty, and full-run timer on 
     <td align="center" colspan="2"><img src="assets/preview_menu.png" alt="FTL Discord Rich Presence in Main Menu / Hangar" width="320" /><br /><sub><b>Main Menu</b></sub></td>
   </tr>
   <tr>
-    <td align="center"><img src="assets/preview_ingame.png" alt="FTL Discord Rich Presence in an active run — Ship Banner style" width="320" /><br /><sub><b>In Run — Ship Banner</b> (<code>--ship-banner</code>, default)</sub></td>
-    <td align="center"><img src="assets/preview_ingame_classic.png" alt="FTL Discord Rich Presence in an active run — Ship Badge style" width="320" /><br /><sub><b>In Run — Ship Badge</b> (<code>--ship-badge</code>)</sub></td>
+    <td align="center"><img src="assets/preview_ingame_classic.png" alt="FTL Discord Rich Presence in an active run — Ship Badge style" width="320" /><br /><sub><b>In Run — Ship Badge</b> (<code>--ship-badge</code>, default)</sub></td>
+    <td align="center"><img src="assets/preview_ingame.png" alt="FTL Discord Rich Presence in an active run — Ship Banner style" width="320" /><br /><sub><b>In Run — Ship Banner</b> (<code>--ship-banner</code>)</sub></td>
   </tr>
 </table>
 
@@ -21,7 +21,7 @@ Show your live **FTL** ship, sector progress, difficulty, and full-run timer on 
 
 ## What It Shows
 
-- **Your ship & layout** — displays your current cruiser (`Kestrel Type A`, `Engi Type C`, etc.) with custom faction-matched FTL starfield artwork for all 28 vanilla & AE ships (unknown modded ships fall back to the FTL logo). Choose between **Ship Banner** (ship artwork as the main image) or **Ship Badge** (classic FTL logo as the main image with your ship as the small corner icon).
+- **Your ship & layout** — displays your current cruiser (`Kestrel Type A`, `Engi Type C`, etc.) with custom faction-matched FTL starfield artwork for all 28 vanilla & AE ships (unknown modded ships fall back to the FTL logo). Choose between **Ship Badge** (classic FTL logo as the main image with your ship as the small corner icon) or **Ship Banner** (ship artwork as the main image).
 - **Sector & difficulty** — live sector name, progress out of 8, and difficulty (e.g. `Civilian Sector (1/8) | Normal`).
 - **Full-run timer** — counts from the start of your run all the way through every sector until victory, death, or a new run (not per-sector; in the main menu it shows time since launch).
 - **View on Steam** button so friends can jump straight to the game page.
@@ -31,8 +31,8 @@ Show your live **FTL** ship, sector progress, difficulty, and full-run timer on 
 
 Choose your preferred in-run image style when running `install.sh` (you can re-run anytime to switch):
 
-- **`--ship-banner`** *(default)* — your current ship fills the large Discord image.
-- **`--ship-badge`** — keeps the classic FTL logo as the large image and shows your ship as the small corner icon.
+- **`--ship-badge`** *(default)* — keeps the classic FTL logo as the large image and shows your ship as the small corner icon.
+- **`--ship-banner`** — your current ship fills the large Discord image.
 
 ### Option 1: Background service
 
@@ -42,11 +42,11 @@ Runs quietly in the background and activates automatically whenever you launch F
 git clone https://github.com/husakki/ftl-discord-rich-presence.git
 cd ftl-discord-rich-presence
 
-# Ship Banner (default)
-./install.sh --ship-banner
-
-# Ship Badge
+# Ship Badge (default)
 ./install.sh --ship-badge
+
+# Ship Banner
+./install.sh --ship-banner
 ```
 
 ### Option 2: Steam Launch Option (no background service)
@@ -57,11 +57,11 @@ Runs only while FTL is open and exits immediately when you close the game.
 git clone https://github.com/husakki/ftl-discord-rich-presence.git
 cd ftl-discord-rich-presence
 
-# Ship Banner (default)
-./install.sh --no-service --ship-banner
-
-# Ship Badge
+# Ship Badge (default)
 ./install.sh --no-service --ship-badge
+
+# Ship Banner
+./install.sh --no-service --ship-banner
 ```
 
 Then set FTL's Steam Launch Options (**Right-click FTL → Properties → Launch Options**) to:
@@ -115,11 +115,11 @@ Most players don't need any config. Create `~/.config/ftl-rpc/config.json` only 
   "save_path": "/path/to/FasterThanLight/continue.sav",
   "poll_interval": 2.0,
   "client_id": "363414030188150801",
-  "icon_style": "ship-banner"
+  "icon_style": "ship-badge"
 }
 ```
 
-Valid `icon_style` values: `"ship-banner"` (default) or `"ship-badge"` (also configurable via `FTL_ICON_STYLE` or `--icon-style`).
+Valid `icon_style` values: `"ship-badge"` (default) or `"ship-banner"` (also configurable via `FTL_ICON_STYLE` or `--icon-style`).
 
 Useful commands for troubleshooting:
 

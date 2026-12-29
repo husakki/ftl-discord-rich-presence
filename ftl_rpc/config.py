@@ -25,7 +25,7 @@ DEFAULT_CONFIG_PATH = Path.home() / ".config" / "ftl-rpc" / "config.json"
 ICON_STYLE_SHIP_BANNER = "ship-banner"
 ICON_STYLE_SHIP_BADGE = "ship-badge"
 VALID_ICON_STYLES = frozenset({ICON_STYLE_SHIP_BANNER, ICON_STYLE_SHIP_BADGE})
-DEFAULT_ICON_STYLE = ICON_STYLE_SHIP_BANNER
+DEFAULT_ICON_STYLE = ICON_STYLE_SHIP_BADGE
 
 PROTON_SAVE_REL = Path(
     "steamapps/compatdata/212680/pfx/drive_c/users/steamuser/"

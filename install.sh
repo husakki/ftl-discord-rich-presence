@@ -13,7 +13,7 @@ CONFIG_FILE="${CONFIG_DIR}/config.json"
 DRY_RUN=0
 UNINSTALL=0
 NO_SERVICE=0
-ICON_STYLE="ship-banner"
+ICON_STYLE="ship-badge"
 ICON_STYLE_SET=0
 
 for arg in "$@"; do
@@ -45,11 +45,11 @@ for arg in "$@"; do
             ;;
         -h|--help)
             cat <<'EOF'
-Usage: ./install.sh [--ship-banner | --ship-badge] [--no-service] [--dry-run] [--uninstall]
+Usage: ./install.sh [--ship-badge | --ship-banner] [--no-service] [--dry-run] [--uninstall]
 
 Options:
-  --ship-banner  Show your ship as the large Discord artwork (default)
-  --ship-badge   Keep the classic FTL logo as large artwork and show your ship as a small corner icon
+  --ship-badge   Keep the classic FTL logo as large artwork and show your ship as a small corner icon (default)
+  --ship-banner  Show your ship as the large Discord artwork
   --no-service   Install ~/.local/bin/ftl-discord-rpc only (no background service)
   --dry-run      Print actions without modifying files or systemd state
   --uninstall    Disable/stop the systemd user service and remove installed files
@@ -72,7 +72,7 @@ run() {
 }
 
 configure_icon_style() {
-    if [[ "$ICON_STYLE" == "ship-banner" && "$ICON_STYLE_SET" -eq 0 && ! -f "$CONFIG_FILE" ]]; then
+    if [[ "$ICON_STYLE" == "ship-badge" && "$ICON_STYLE_SET" -eq 0 && ! -f "$CONFIG_FILE" ]]; then
         return 0
     fi
     if [[ "$DRY_RUN" -eq 1 ]]; then
