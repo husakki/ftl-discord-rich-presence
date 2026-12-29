@@ -100,6 +100,10 @@ All **28 vanilla + AE cruisers** are bundled in `assets/ships/` on faction-match
 </table>
 </div>
 
+## Windows Support (Testers Wanted)
+
+Windows support is implemented and ready to test in [Pull Request #2](https://github.com/husakki/ftl-discord-rich-presence/pull/2) (tracking [Issue #1](https://github.com/husakki/ftl-discord-rich-presence/issues/1)). Automated Windows CI checks pass, but we need a quick confirmation from someone on a real Windows machine with FTL and Discord before merging. If you can give it a try, please leave a short comment on [PR #2](https://github.com/husakki/ftl-discord-rich-presence/pull/2) letting us know it works!
+
 ## FAQ / Good to Know
 
 - **Does it touch game files or memory?** No — it only reads FTL's `continue.sav` file when the game saves at beacons, so it won't interfere with mods or require downgrading FTL.
