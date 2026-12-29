@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import ctypes
 from dataclasses import dataclass
 import json
 import logging
 import os
 from pathlib import Path
 import re
+import sys
 from typing import Iterable, Mapping
 
 logger = logging.getLogger(__name__)
@@ -20,7 +22,6 @@ DEFAULT_LARGE_IMAGE = (
     "6bb701757ad6232284893750cb3c5d08.png?size=512"
 )
 DEFAULT_POLL_INTERVAL = 2.0
-DEFAULT_CONFIG_PATH = Path.home() / ".config" / "ftl-rpc" / "config.json"
 
 ICON_STYLE_SHIP_BANNER = "ship-banner"
 ICON_STYLE_SHIP_BADGE = "ship-badge"
@@ -32,8 +33,28 @@ PROTON_SAVE_REL = Path(
     "Documents/My Games/FasterThanLight/continue.sav"
 )
 NATIVE_SAVE_REL = Path(".local/share/FasterThanLight/continue.sav")
+WINDOWS_SAVE_REL = Path("Documents/My Games/FasterThanLight/continue.sav")
+WINDOWS_ONEDRIVE_SAVE_REL = Path("OneDrive/Documents/My Games/FasterThanLight/continue.sav")
 
 _VDF_PATH_RE = re.compile(r'"path"\s+"([^"]+)"', re.IGNORECASE)
+
+
+def default_config_path(
+    env: Mapping[str, str] | None = None,
+    *,
+    platform: str | None = None,
+) -> Path:
+    """Return the default config.json path for the current or specified platform."""
+    target_platform = sys.platform if platform is None else platform
+    environ = os.environ if env is None else env
+    if target_platform == "win32":
+        appdata = environ.get("APPDATA")
+        base = Path(appdata) if appdata else Path.home() / "AppData" / "Roaming"
+        return base / "ftl-rpc" / "config.json"
+    return Path.home() / ".config" / "ftl-rpc" / "config.json"
+
+
+DEFAULT_CONFIG_PATH = default_config_path()
 
 
 @dataclass(frozen=True)
@@ -41,7 +62,9 @@ class Config:
     """Runtime configuration for the FTL Discord RPC daemon."""
 
     client_id: str = DEFAULT_CLIENT_ID
-    save_path: Path = Path.home() / NATIVE_SAVE_REL
+    save_path: Path = Path.home() / (
+        WINDOWS_SAVE_REL if sys.platform == "win32" else NATIVE_SAVE_REL
+    )
     steam_url: str = DEFAULT_STEAM_URL
     button_label: str = DEFAULT_BUTTON_LABEL
     large_image: str = DEFAULT_LARGE_IMAGE
@@ -80,11 +103,82 @@ def parse_libraryfolders_vdf(vdf_path: Path) -> list[Path]:
     return roots
 
 
+def _windows_documents_dir() -> Path | None:
+    """Resolve the Windows Documents known folder via SHGetFolderPathW."""
+    if sys.platform != "win32":
+        return None
+    try:
+        from ctypes import wintypes
+
+        csidl_personal = 0x0005
+        shgfp_type_current = 0
+        max_path = 260
+        buf = ctypes.create_unicode_buffer(max_path)
+        shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+        shell32.SHGetFolderPathW.argtypes = [
+            wintypes.HWND,
+            ctypes.c_int,
+            wintypes.HANDLE,
+            wintypes.DWORD,
+            wintypes.LPWSTR,
+        ]
+        shell32.SHGetFolderPathW.restype = ctypes.c_long
+        if shell32.SHGetFolderPathW(None, csidl_personal, None, shgfp_type_current, buf) == 0:
+            if buf.value:
+                return Path(buf.value)
+    except OSError:
+        return None
+    return None
+
+
+def _windows_candidate_save_paths(
+    home: Path | None = None,
+    env: Mapping[str, str] | None = None,
+) -> list[Path]:
+    """Return ordered candidate continue.sav paths on Windows."""
+    environ = os.environ if env is None else env
+    if home is not None:
+        home_dir = home
+    elif environ.get("USERPROFILE"):
+        home_dir = Path(environ["USERPROFILE"])
+    else:
+        home_dir = Path.home()
+
+    candidates: list[Path] = []
+    seen: set[Path] = set()
+
+    def _add(path: Path) -> None:
+        if path not in seen:
+            seen.add(path)
+            candidates.append(path)
+
+    if home is None and sys.platform == "win32":
+        docs = _windows_documents_dir()
+        if docs is not None:
+            _add(docs / "My Games" / "FasterThanLight" / "continue.sav")
+
+    _add(home_dir / WINDOWS_SAVE_REL)
+
+    onedrive = environ.get("OneDrive") or environ.get("OneDriveConsumer")
+    if onedrive:
+        _add(Path(onedrive) / "Documents" / "My Games" / "FasterThanLight" / "continue.sav")
+
+    _add(home_dir / WINDOWS_ONEDRIVE_SAVE_REL)
+    return candidates
+
+
 def candidate_save_paths(
     home: Path | None = None,
     extra_steam_roots: Iterable[Path] | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+    platform: str | None = None,
 ) -> list[Path]:
-    """Return ordered candidate continue.sav paths (Proton libraries, then native)."""
+    """Return ordered candidate continue.sav paths for Windows or Linux (Proton + native)."""
+    target_platform = sys.platform if platform is None else platform
+    if target_platform == "win32":
+        return _windows_candidate_save_paths(home=home, env=env)
+
     home_dir = home or Path.home()
 
     seed_roots: list[Path] = [
@@ -130,9 +224,17 @@ def candidate_save_paths(
 def discover_save_path(
     home: Path | None = None,
     extra_steam_roots: Iterable[Path] | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+    platform: str | None = None,
 ) -> Path:
-    """Auto-discover the active FTL continue.sav path (Proton or native Linux)."""
-    candidates = candidate_save_paths(home=home, extra_steam_roots=extra_steam_roots)
+    """Auto-discover the active FTL continue.sav path (Windows, Proton, or native Linux)."""
+    candidates = candidate_save_paths(
+        home=home,
+        extra_steam_roots=extra_steam_roots,
+        env=env,
+        platform=platform,
+    )
 
     existing_files: list[tuple[float, Path]] = []
     for path in candidates:
@@ -174,7 +276,7 @@ def load_config(
 ) -> Config:
     """Load configuration with precedence: env > config.json > defaults."""
     environ = os.environ if env is None else env
-    cfg_path = config_path or DEFAULT_CONFIG_PATH
+    cfg_path = config_path or default_config_path(env=environ)
     file_cfg = _load_json_file(cfg_path)
 
     client_id = (
@@ -187,7 +289,9 @@ def load_config(
         str(file_cfg["save_path"]) if file_cfg.get("save_path") else None
     )
     save_path = (
-        Path(raw_save_path).expanduser() if raw_save_path else discover_save_path()
+        Path(raw_save_path).expanduser()
+        if raw_save_path
+        else discover_save_path(env=environ)
     )
 
     steam_url = (
