@@ -129,6 +129,7 @@ def build_run_activity(
 ) -> dict[str, Any]:
     """Build the Discord Rich Presence activity dict for an active FTL run."""
     ae_suffix = " • AE" if state.dlc_enabled else ""
+    state_ae_suffix = " (AE)" if state.dlc_enabled else ""
     game_text = f"FTL: Faster Than Light ({state.difficulty}{ae_suffix})"
     ship_short = state.ship_class.removesuffix(" Cruiser")
     ship_img = get_ship_image_url(state.ship_blueprint_id)
@@ -157,7 +158,7 @@ def build_run_activity(
 
     return {
         "details": f"{ship_short} Type {state.ship_type}",
-        "state": f"{state.sector_name} ({state.sector_number}/8) | {state.difficulty}",
+        "state": f"{state.sector_name} ({state.sector_number}/8) | {state.difficulty}{state_ae_suffix}",
         "timestamps": {"start": int(start_ts)},
         "assets": assets,
         "buttons": [
@@ -442,8 +443,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
         choices=sorted(VALID_ICON_STYLES),
         default=None,
         help=(
-            "In-run Discord image layout: 'ship-banner' (ship as main image, default) "
-            "or 'ship-badge' (classic FTL logo with small ship corner icon)."
+            "In-run Discord image layout: 'ship-badge' (classic FTL logo with small ship "
+            "corner icon, default) or 'ship-banner' (ship as main image)."
         ),
     )
     parser.add_argument(

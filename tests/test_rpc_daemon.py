@@ -393,7 +393,7 @@ class TestDiscordIPC(unittest.TestCase):
 
 class TestPayloadFormatting(unittest.TestCase):
     def test_run_activity_ae_and_classic(self) -> None:
-        cfg = Config()
+        cfg = Config(icon_style=ICON_STYLE_SHIP_BANNER)
         state_ae = _sample_state(
             ship_blueprint_id="PLAYER_SHIP_HARD",
             ship_class="Kestrel Cruiser",
@@ -406,7 +406,7 @@ class TestPayloadFormatting(unittest.TestCase):
         )
         act = build_run_activity(state_ae, cfg, 1700000000)
         self.assertEqual(act["details"], "Kestrel Type A")
-        self.assertEqual(act["state"], "Civilian Sector (1/8) | Normal")
+        self.assertEqual(act["state"], "Civilian Sector (1/8) | Normal (AE)")
         self.assertEqual(act["timestamps"], {"start": 1700000000})
         self.assertEqual(act["assets"]["large_image"], SHIP_IMAGE_URLS["PLAYER_SHIP_HARD"])
         self.assertEqual(act["assets"]["large_text"], "Kestrel Type A — The Kestrel")
@@ -458,14 +458,14 @@ class TestPayloadFormatting(unittest.TestCase):
         )
         act_modded = build_run_activity(state_modded, cfg, 1700000200)
         self.assertEqual(act_modded["details"], "Modded Frigate Type B")
-        self.assertEqual(act_modded["state"], "Civilian Sector (1/8) | Easy")
+        self.assertEqual(act_modded["state"], "Civilian Sector (1/8) | Easy (AE)")
         self.assertEqual(act_modded["assets"]["large_image"], DEFAULT_LARGE_IMAGE)
         self.assertEqual(act_modded["assets"]["large_text"], "FTL: Faster Than Light (Easy • AE)")
         self.assertNotIn("small_image", act_modded["assets"])
         self.assertNotIn("small_text", act_modded["assets"])
 
     def test_run_activity_ship_badge_style(self) -> None:
-        cfg = Config(icon_style=ICON_STYLE_SHIP_BADGE)
+        cfg = Config()  # ship-badge is default
         state = _sample_state(
             ship_blueprint_id="PLAYER_SHIP_HARD",
             ship_class="Kestrel Cruiser",
@@ -478,7 +478,7 @@ class TestPayloadFormatting(unittest.TestCase):
         )
         act = build_run_activity(state, cfg, 1700000300)
         self.assertEqual(act["details"], "Kestrel Type A")
-        self.assertEqual(act["state"], "Engi Controlled Sector (3/8) | Normal")
+        self.assertEqual(act["state"], "Engi Controlled Sector (3/8) | Normal (AE)")
         self.assertEqual(act["assets"]["large_image"], DEFAULT_LARGE_IMAGE)
         self.assertEqual(act["assets"]["large_text"], "FTL: Faster Than Light (Normal • AE)")
         self.assertEqual(act["assets"]["small_image"], SHIP_IMAGE_URLS["PLAYER_SHIP_HARD"])
@@ -605,7 +605,7 @@ class TestFtlRpcDaemon(unittest.TestCase):
             sav.write_bytes(b"v1")
             act3 = daemon.poll_once()
             self.assertEqual(act3["details"], "Kestrel Type A")  # type: ignore[index]
-            self.assertEqual(act3["state"], "Civilian Sector (1/8) | Normal")  # type: ignore[index]
+            self.assertEqual(act3["state"], "Civilian Sector (1/8) | Normal (AE)")  # type: ignore[index]
             self.assertEqual(act3["timestamps"]["start"], 1050)  # type: ignore[index]
             self.assertEqual(len(fake_ipc.sent_activities), 2)
 
@@ -619,7 +619,7 @@ class TestFtlRpcDaemon(unittest.TestCase):
             )
             sav.write_bytes(b"v2-longer")
             act4 = daemon.poll_once()
-            self.assertEqual(act4["state"], "Engi Controlled Sector (2/8) | Normal")  # type: ignore[index]
+            self.assertEqual(act4["state"], "Engi Controlled Sector (2/8) | Normal (AE)")  # type: ignore[index]
             self.assertEqual(act4["timestamps"]["start"], 1050)  # type: ignore[index]
             self.assertEqual(len(fake_ipc.sent_activities), 3)
 
