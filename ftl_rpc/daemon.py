@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
 from dataclasses import asdict, replace
 import json
 import logging
@@ -41,11 +42,77 @@ def _basename_any_os(token: str) -> str:
     return cleaned.replace("\\", "/").rsplit("/", 1)[-1].lower()
 
 
-def find_ftl_pid(proc_root: Path = Path("/proc"), self_pid: int | None = None) -> int | None:
-    """Detect a running FTL process (Proton FTLGame.exe or native FTL.amd64/FTL.x86)."""
-    own_pid = os.getpid() if self_pid is None else self_pid
+def _find_ftl_pid_windows(
+    self_pid: int,
+    target_names: frozenset[str] = FTL_PROCESS_NAMES,
+) -> int | None:
+    """Detect a running FTL process on Windows using Toolhelp32."""
+    from ctypes import wintypes
+
+    th32cs_snapprocess = 0x00000002
+    max_path = 260
+    invalid_handle_value = ctypes.c_void_p(-1).value
+
+    class _PROCESSENTRY32W(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD),
+            ("cntUsage", wintypes.DWORD),
+            ("th32ProcessID", wintypes.DWORD),
+            ("th32DefaultHeapID", ctypes.c_size_t),
+            ("th32ModuleID", wintypes.DWORD),
+            ("cntThreads", wintypes.DWORD),
+            ("th32ParentProcessID", wintypes.DWORD),
+            ("pcPriClassBase", wintypes.LONG),
+            ("dwFlags", wintypes.DWORD),
+            ("szExeFile", wintypes.WCHAR * max_path),
+        ]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel32.Process32FirstW.argtypes = [
+        wintypes.HANDLE,
+        ctypes.POINTER(_PROCESSENTRY32W),
+    ]
+    kernel32.Process32FirstW.restype = wintypes.BOOL
+    kernel32.Process32NextW.argtypes = [
+        wintypes.HANDLE,
+        ctypes.POINTER(_PROCESSENTRY32W),
+    ]
+    kernel32.Process32NextW.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+
+    snapshot = kernel32.CreateToolhelp32Snapshot(th32cs_snapprocess, 0)
+    if snapshot == invalid_handle_value:
+        return None
+
     try:
-        entries = list(proc_root.iterdir())
+        entry = _PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(_PROCESSENTRY32W)
+        if not kernel32.Process32FirstW(snapshot, ctypes.byref(entry)):
+            return None
+        while True:
+            pid = int(entry.th32ProcessID)
+            if pid != self_pid and entry.szExeFile.lower() in target_names:
+                return pid
+            if not kernel32.Process32NextW(snapshot, ctypes.byref(entry)):
+                break
+    finally:
+        kernel32.CloseHandle(snapshot)
+
+    return None
+
+
+def find_ftl_pid(proc_root: Path | None = None, self_pid: int | None = None) -> int | None:
+    """Detect a running FTL process (Windows/Proton FTLGame.exe or native FTL.amd64/FTL.x86)."""
+    own_pid = os.getpid() if self_pid is None else self_pid
+    if proc_root is None and sys.platform == "win32":
+        return _find_ftl_pid_windows(own_pid)
+
+    effective_proc_root = Path("/proc") if proc_root is None else proc_root
+    try:
+        entries = list(effective_proc_root.iterdir())
     except OSError:
         return None
 
@@ -416,7 +483,7 @@ class FtlRpcDaemon:
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ftl-discord-rpc",
-        description="Discord Rich Presence daemon for FTL: Faster Than Light on Linux.",
+        description="Discord Rich Presence daemon for FTL: Faster Than Light.",
     )
     parser.add_argument(
         "--once",
@@ -478,10 +545,14 @@ def main(argv: list[str] | None = None) -> int:
     if not args.wrap and args.wrap_cmd:
         parser.error(f"unrecognized arguments: {' '.join(args.wrap_cmd)}")
 
-    logging.basicConfig(
-        level=logging.DEBUG if args.debug else logging.INFO,
-        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    )
+    log_level = logging.DEBUG if args.debug else logging.INFO
+    if sys.stderr is None:
+        logging.basicConfig(level=log_level, handlers=[logging.NullHandler()])
+    else:
+        logging.basicConfig(
+            level=log_level,
+            format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        )
 
     config = load_config()
     if args.icon_style:
@@ -506,7 +577,10 @@ def main(argv: list[str] | None = None) -> int:
         daemon.request_stop()
 
     signal.signal(signal.SIGINT, _handle_signal)
-    signal.signal(signal.SIGTERM, _handle_signal)
+    if hasattr(signal, "SIGTERM"):
+        signal.signal(signal.SIGTERM, _handle_signal)
+    if hasattr(signal, "SIGBREAK"):
+        signal.signal(signal.SIGBREAK, _handle_signal)
 
     if args.wrap:
         try:
