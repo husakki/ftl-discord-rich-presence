@@ -2,9 +2,9 @@
 
 # FTL: Faster Than Light — Discord Rich Presence
 
-Show your live **FTL** ship, sector progress, difficulty, and full-run timer on Discord for Linux.
+Show your live **FTL** ship, sector progress, difficulty, and full-run timer on Discord for Linux and Windows.
 
-![Linux](https://img.shields.io/badge/platform-Linux%20(Proton%20%26%20Native)-blue?style=flat-square)
+![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-blue?style=flat-square)
 ![Zero Dependencies](https://img.shields.io/badge/dependencies-none%20(built--in%20Python%203)-3776AB?style=flat-square)
 
 <table>
@@ -25,9 +25,9 @@ Show your live **FTL** ship, sector progress, difficulty, and full-run timer on 
 - **Sector & difficulty** — live sector name, progress out of 8, and difficulty (e.g. `Civilian Sector (1/8) | Normal`).
 - **Full-run timer** — counts from the start of your run all the way through every sector until victory, death, or a new run (not per-sector; in the main menu it shows time since launch).
 - **View on Steam** button so friends can jump straight to the game page.
-- **Zero dependencies & mod-safe** — uses only built-in Python 3 with no extra packages to install, and works automatically on Steam Proton and native Linux (standard Discord, Flatpak, Vesktop, Equibop, and Snap).
+- **Zero dependencies & mod-safe** — uses only built-in Python 3 with no extra packages to install, and works automatically on Windows, Steam Proton, and native Linux (standard Discord, Flatpak, Vesktop, Equibop, and Snap).
 
-## Install
+## Install (Linux)
 
 Choose your preferred in-run image style when running `install.sh` (you can re-run anytime to switch):
 
@@ -70,10 +70,49 @@ Then set FTL's Steam Launch Options (**Right-click FTL → Properties → Launch
 ~/.local/bin/ftl-discord-rpc --wrap -- %command%
 ```
 
-## Uninstall
+## Uninstall (Linux)
 
 ```bash
 ./install.sh --uninstall
+```
+
+## Install (Windows)
+
+Requires [Python 3](https://www.python.org/downloads/) (plain `.pyw` launcher — no unsigned `.exe` SmartScreen prompts).
+
+### Option 1: Background startup shortcut
+
+Runs silently in the background via `pythonw.exe` and activates automatically whenever you launch FTL.
+
+```powershell
+git clone https://github.com/husakki/ftl-discord-rich-presence.git
+cd ftl-discord-rich-presence
+
+# Ship Badge (default)
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -ShipBadge
+
+# Ship Banner
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -ShipBanner
+```
+
+### Option 2: Steam Launch Option (no background service)
+
+Runs only while FTL is open and exits immediately when you close the game.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -NoService -ShipBadge
+```
+
+Then copy the printed command into FTL's Steam Launch Options (**Right-click FTL → Properties → Launch Options**), e.g.:
+
+```text
+"C:\Path\To\pythonw.exe" "C:\Path\To\ftl-discord-rich-presence\ftl-discord-rpc.pyw" --wrap -- %command%
+```
+
+### Uninstall (Windows)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall
 ```
 
 ## Ship Artwork
@@ -103,12 +142,12 @@ All **28 vanilla + AE cruisers** are bundled in `assets/ships/` on faction-match
 ## FAQ / Good to Know
 
 - **Does it touch game files or memory?** No — it only reads FTL's `continue.sav` file when the game saves at beacons, so it won't interfere with mods or require downgrading FTL.
-- **Windows support?** Planned — see [Issue #1](https://github.com/husakki/ftl-discord-rich-presence/issues/1).
+- **Standalone Windows `.exe`?** Plain Python (`.pyw`) is recommended to avoid Windows SmartScreen / AV false positives. Tagged releases also attach a PyInstaller `--onedir` zip built via GitHub Actions.
 
 <details>
 <summary><b>Optional configuration (only needed for custom setups)</b></summary>
 
-Most players don't need any config. Create `~/.config/ftl-rpc/config.json` only if your save file is in a custom non-Steam folder or you want to change the poll rate or Discord app ID:
+Most players don't need any config. Create `~/.config/ftl-rpc/config.json` (Linux) or `%APPDATA%\ftl-rpc\config.json` (Windows) only if your save file is in a custom non-Steam folder or you want to change the poll rate or Discord app ID:
 
 ```json
 {
