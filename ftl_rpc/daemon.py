@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import json
 import logging
 import os
@@ -15,7 +15,12 @@ import sys
 import time
 from typing import Any, Callable
 
-from ftl_rpc.config import Config, load_config
+from ftl_rpc.config import (
+    ICON_STYLE_SHIP_BADGE,
+    VALID_ICON_STYLES,
+    Config,
+    load_config,
+)
 from ftl_rpc.discord_ipc import DiscordIPCClient
 from ftl_rpc.ftl_save import FtlRunState, parse_continue_sav
 from ftl_rpc.ships import get_ship_image_url
@@ -135,10 +140,18 @@ def build_run_activity(
         )
         if len(ship_text) > 128:
             ship_text = ship_text[:127] + "…"
-        assets: dict[str, str] = {
-            "large_image": ship_img,
-            "large_text": ship_text,
-        }
+        if config.icon_style == ICON_STYLE_SHIP_BADGE:
+            assets: dict[str, str] = {
+                "large_image": config.large_image,
+                "large_text": game_text,
+                "small_image": ship_img,
+                "small_text": ship_text,
+            }
+        else:
+            assets = {
+                "large_image": ship_img,
+                "large_text": ship_text,
+            }
     else:
         assets = {
             "large_image": config.large_image,
@@ -428,6 +441,15 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Run a wrapped command (e.g. Steam %%command%%) and exit cleanly when it finishes.",
     )
     parser.add_argument(
+        "--icon-style",
+        choices=sorted(VALID_ICON_STYLES),
+        default=None,
+        help=(
+            "In-run Discord image layout: 'ship-banner' (ship as main image, default) "
+            "or 'ship-badge' (classic FTL logo with small ship corner icon)."
+        ),
+    )
+    parser.add_argument(
         "--debug",
         action="store_true",
         help="Enable debug logging.",
@@ -464,6 +486,8 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     config = load_config()
+    if args.icon_style:
+        config = replace(config, icon_style=args.icon_style)
 
     if args.test_save:
         save_path = Path(args.test_save).expanduser()

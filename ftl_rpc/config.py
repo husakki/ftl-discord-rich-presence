@@ -22,6 +22,11 @@ DEFAULT_LARGE_IMAGE = (
 DEFAULT_POLL_INTERVAL = 2.0
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "ftl-rpc" / "config.json"
 
+ICON_STYLE_SHIP_BANNER = "ship-banner"
+ICON_STYLE_SHIP_BADGE = "ship-badge"
+VALID_ICON_STYLES = frozenset({ICON_STYLE_SHIP_BANNER, ICON_STYLE_SHIP_BADGE})
+DEFAULT_ICON_STYLE = ICON_STYLE_SHIP_BANNER
+
 PROTON_SAVE_REL = Path(
     "steamapps/compatdata/212680/pfx/drive_c/users/steamuser/"
     "Documents/My Games/FasterThanLight/continue.sav"
@@ -41,6 +46,20 @@ class Config:
     button_label: str = DEFAULT_BUTTON_LABEL
     large_image: str = DEFAULT_LARGE_IMAGE
     poll_interval: float = DEFAULT_POLL_INTERVAL
+    icon_style: str = DEFAULT_ICON_STYLE
+
+
+def normalize_icon_style(raw: object) -> str:
+    """Validate and normalize an icon_style value, falling back to default."""
+    if raw is None:
+        return DEFAULT_ICON_STYLE
+    cleaned = str(raw).strip().lower().replace("_", "-")
+    if not cleaned:
+        return DEFAULT_ICON_STYLE
+    if cleaned in VALID_ICON_STYLES:
+        return cleaned
+    logger.warning("Invalid icon_style %r; using default %r", raw, DEFAULT_ICON_STYLE)
+    return DEFAULT_ICON_STYLE
 
 
 def parse_libraryfolders_vdf(vdf_path: Path) -> list[Path]:
@@ -192,6 +211,9 @@ def load_config(
         except (TypeError, ValueError):
             logger.warning("Invalid poll_interval in %s; using default", cfg_path)
 
+    raw_icon_style = environ.get("FTL_ICON_STYLE") or file_cfg.get("icon_style")
+    icon_style = normalize_icon_style(raw_icon_style)
+
     return Config(
         client_id=client_id,
         save_path=save_path,
@@ -199,4 +221,5 @@ def load_config(
         button_label=button_label,
         large_image=large_image,
         poll_interval=poll_interval,
+        icon_style=icon_style,
     )

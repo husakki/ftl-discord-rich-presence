@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import socket
 import struct
+import subprocess
 import sys
 import tempfile
 import threading
@@ -49,13 +50,17 @@ except ModuleNotFoundError:
 from ftl_rpc.config import (
     DEFAULT_BUTTON_LABEL,
     DEFAULT_CLIENT_ID,
+    DEFAULT_ICON_STYLE,
     DEFAULT_LARGE_IMAGE,
     DEFAULT_POLL_INTERVAL,
     DEFAULT_STEAM_URL,
+    ICON_STYLE_SHIP_BADGE,
+    ICON_STYLE_SHIP_BANNER,
     PROTON_SAVE_REL,
     Config,
     discover_save_path,
     load_config,
+    normalize_icon_style,
     parse_libraryfolders_vdf,
 )
 from ftl_rpc.daemon import (
@@ -257,6 +262,7 @@ class TestConfig(unittest.TestCase):
             self.assertEqual(cfg_default.button_label, DEFAULT_BUTTON_LABEL)
             self.assertEqual(cfg_default.large_image, DEFAULT_LARGE_IMAGE)
             self.assertEqual(cfg_default.poll_interval, DEFAULT_POLL_INTERVAL)
+            self.assertEqual(cfg_default.icon_style, DEFAULT_ICON_STYLE)
 
             cfg_path.write_text(
                 json.dumps(
@@ -264,6 +270,7 @@ class TestConfig(unittest.TestCase):
                         "client_id": "111111",
                         "save_path": "/tmp/from-config/continue.sav",
                         "poll_interval": 3.5,
+                        "icon_style": "ship-badge",
                     }
                 ),
                 encoding="utf-8",
@@ -272,16 +279,22 @@ class TestConfig(unittest.TestCase):
             self.assertEqual(cfg_file.client_id, "111111")
             self.assertEqual(cfg_file.save_path, Path("/tmp/from-config/continue.sav"))
             self.assertEqual(cfg_file.poll_interval, 3.5)
+            self.assertEqual(cfg_file.icon_style, ICON_STYLE_SHIP_BADGE)
 
             cfg_env = load_config(
                 config_path=cfg_path,
                 env={
                     "FTL_DISCORD_CLIENT_ID": "222222",
                     "FTL_SAVE_PATH": "/tmp/from-env/continue.sav",
+                    "FTL_ICON_STYLE": "ship_banner",
                 },
             )
             self.assertEqual(cfg_env.client_id, "222222")
             self.assertEqual(cfg_env.save_path, Path("/tmp/from-env/continue.sav"))
+            self.assertEqual(cfg_env.icon_style, ICON_STYLE_SHIP_BANNER)
+
+            self.assertEqual(normalize_icon_style("ship_badge"), ICON_STYLE_SHIP_BADGE)
+            self.assertEqual(normalize_icon_style("invalid-value"), DEFAULT_ICON_STYLE)
 
     def test_vdf_parsing_and_save_discovery(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -452,6 +465,48 @@ class TestPayloadFormatting(unittest.TestCase):
         self.assertEqual(act_modded["state"], "Civilian Sector (1/8) | Easy")
         self.assertEqual(act_modded["assets"]["large_image"], DEFAULT_LARGE_IMAGE)
         self.assertEqual(act_modded["assets"]["large_text"], "FTL: Faster Than Light (Easy • AE)")
+        self.assertNotIn("small_image", act_modded["assets"])
+        self.assertNotIn("small_text", act_modded["assets"])
+
+    def test_run_activity_ship_badge_style(self) -> None:
+        cfg = Config(icon_style=ICON_STYLE_SHIP_BADGE)
+        state = _sample_state(
+            ship_blueprint_id="PLAYER_SHIP_HARD",
+            ship_class="Kestrel Cruiser",
+            ship_type="A",
+            ship_name="The Kestrel",
+            sector_number=3,
+            sector_name="Engi Controlled Sector",
+            difficulty="Normal",
+            dlc_enabled=True,
+        )
+        act = build_run_activity(state, cfg, 1700000300)
+        self.assertEqual(act["details"], "Kestrel Type A")
+        self.assertEqual(act["state"], "Engi Controlled Sector (3/8) | Normal")
+        self.assertEqual(act["assets"]["large_image"], DEFAULT_LARGE_IMAGE)
+        self.assertEqual(act["assets"]["large_text"], "FTL: Faster Than Light (Normal • AE)")
+        self.assertEqual(act["assets"]["small_image"], SHIP_IMAGE_URLS["PLAYER_SHIP_HARD"])
+        self.assertEqual(
+            act["assets"]["small_text"], "Kestrel Type A — The Kestrel (Normal • AE)"
+        )
+
+        # Long ship name truncated in small_text
+        state_long = _sample_state(ship_name="Y" * 150)
+        act_long = build_run_activity(state_long, cfg, 1700000350)
+        self.assertLessEqual(len(act_long["assets"]["small_text"]), 128)
+
+        # Modded/unknown ship keeps classic logo with no small_image
+        state_modded = _sample_state(
+            ship_blueprint_id="PLAYER_SHIP_MODDED",
+            ship_class="Modded Cruiser",
+            ship_type="A",
+            ship_name="Modded Cruiser",
+            difficulty="Hard",
+            dlc_enabled=False,
+        )
+        act_modded = build_run_activity(state_modded, cfg, 1700000400)
+        self.assertEqual(act_modded["assets"]["large_image"], DEFAULT_LARGE_IMAGE)
+        self.assertEqual(act_modded["assets"]["large_text"], "FTL: Faster Than Light (Hard)")
         self.assertNotIn("small_image", act_modded["assets"])
         self.assertNotIn("small_text", act_modded["assets"])
 
@@ -658,6 +713,9 @@ class TestFtlRpcDaemon(unittest.TestCase):
         self.assertTrue(ns_without_sep.wrap)
         self.assertEqual(_normalize_wrap_cmd(ns_without_sep.wrap_cmd), ["echo", "-n", "hello"])
 
+        ns_style = parser.parse_args(["--icon-style", "ship-badge", "--once", "--dry-run"])
+        self.assertEqual(ns_style.icon_style, ICON_STYLE_SHIP_BADGE)
+
         rc = daemon_main(
             [
                 "--dry-run",
@@ -669,6 +727,66 @@ class TestFtlRpcDaemon(unittest.TestCase):
             ]
         )
         self.assertEqual(rc, 7)
+
+
+class TestInstallScript(unittest.TestCase):
+    def test_install_style_flags_and_config_persistence(self) -> None:
+        install_sh = REPO_ROOT / "install.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_home = Path(tmp) / "home"
+            fake_bin = Path(tmp) / "bin"
+            fake_home.mkdir()
+            fake_bin.mkdir()
+            # Shadow systemctl so tests never touch the user's real systemd session.
+            fake_systemctl = fake_bin / "systemctl"
+            fake_systemctl.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+            fake_systemctl.chmod(0o755)
+            env = {
+                **os.environ,
+                "HOME": str(fake_home),
+                "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}",
+            }
+
+            # Conflicting flags fail cleanly
+            conflict = subprocess.run(
+                [str(install_sh), "--ship-banner", "--ship-badge", "--dry-run"],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(conflict.returncode, 0)
+            self.assertIn("Cannot combine", conflict.stderr)
+
+            # Seed existing config key to ensure install.sh preserves it
+            cfg_file = fake_home / ".config" / "ftl-rpc" / "config.json"
+            cfg_file.parent.mkdir(parents=True, exist_ok=True)
+            cfg_file.write_text(json.dumps({"poll_interval": 4.0}) + "\n", encoding="utf-8")
+
+            # Install --no-service --ship-badge
+            res_badge = subprocess.run(
+                [str(install_sh), "--no-service", "--ship-badge"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertIn("ship-badge", res_badge.stdout)
+            data = json.loads(cfg_file.read_text(encoding="utf-8"))
+            self.assertEqual(data["poll_interval"], 4.0)
+            self.assertEqual(data["icon_style"], ICON_STYLE_SHIP_BADGE)
+
+            # Switch back to --ship-banner
+            res_banner = subprocess.run(
+                [str(install_sh), "--no-service", "--ship-banner"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertIn("ship-banner", res_banner.stdout)
+            data = json.loads(cfg_file.read_text(encoding="utf-8"))
+            self.assertEqual(data["poll_interval"], 4.0)
+            self.assertEqual(data["icon_style"], ICON_STYLE_SHIP_BANNER)
 
 
 if __name__ == "__main__":
