@@ -9,8 +9,11 @@ Show your live **FTL** ship, sector progress, difficulty, and full-run timer on 
 
 <table>
   <tr>
-    <td align="center"><img src="assets/preview_menu.png" alt="FTL Discord Rich Presence in Main Menu / Hangar" width="320" /><br /><sub><b>Main Menu</b></sub></td>
-    <td align="center"><img src="assets/preview_ingame.png" alt="FTL Discord Rich Presence in an active run with Kestrel Type A" width="320" /><br /><sub><b>In Run</b></sub></td>
+    <td align="center" colspan="2"><img src="assets/preview_menu.png" alt="FTL Discord Rich Presence in Main Menu / Hangar" width="320" /><br /><sub><b>Main Menu</b></sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="assets/preview_ingame.png" alt="FTL Discord Rich Presence in an active run — Ship Banner style" width="320" /><br /><sub><b>In Run — Ship Banner</b> (<code>--ship-banner</code>, default)</sub></td>
+    <td align="center"><img src="assets/preview_ingame_classic.png" alt="FTL Discord Rich Presence in an active run — Ship Badge style" width="320" /><br /><sub><b>In Run — Ship Badge</b> (<code>--ship-badge</code>)</sub></td>
   </tr>
 </table>
 
@@ -18,13 +21,18 @@ Show your live **FTL** ship, sector progress, difficulty, and full-run timer on 
 
 ## What It Shows
 
-- **Your ship & layout** — displays your current cruiser (`Kestrel Type A`, `Engi Type C`, etc.) with custom faction-matched FTL starfield artwork for all 28 vanilla & AE ships (unknown modded ships fall back to the FTL logo).
+- **Your ship & layout** — displays your current cruiser (`Kestrel Type A`, `Engi Type C`, etc.) with custom faction-matched FTL starfield artwork for all 28 vanilla & AE ships (unknown modded ships fall back to the FTL logo). Choose between **Ship Banner** (ship artwork as the main image) or **Ship Badge** (classic FTL logo as the main image with your ship as the small corner icon).
 - **Sector & difficulty** — live sector name, progress out of 8, and difficulty (e.g. `Civilian Sector (1/8) | Normal`).
 - **Full-run timer** — counts from the start of your run all the way through every sector until victory, death, or a new run (not per-sector; in the main menu it shows time since launch).
 - **View on Steam** button so friends can jump straight to the game page.
 - **Zero dependencies & mod-safe** — uses only built-in Python 3 with no extra packages to install, and works automatically on Steam Proton and native Linux (standard Discord, Flatpak, Vesktop, Equibop, and Snap).
 
 ## Install
+
+Choose your preferred in-run image style when running `install.sh` (you can re-run anytime to switch):
+
+- **`--ship-banner`** *(default)* — your current ship fills the large Discord image.
+- **`--ship-badge`** — keeps the classic FTL logo as the large image and shows your ship as the small corner icon.
 
 ### Option 1: Background service
 
@@ -33,7 +41,12 @@ Runs quietly in the background and activates automatically whenever you launch F
 ```bash
 git clone https://github.com/husakki/ftl-discord-rich-presence.git
 cd ftl-discord-rich-presence
-./install.sh
+
+# Ship Banner (default)
+./install.sh --ship-banner
+
+# Ship Badge
+./install.sh --ship-badge
 ```
 
 ### Option 2: Steam Launch Option (no background service)
@@ -43,7 +56,12 @@ Runs only while FTL is open and exits immediately when you close the game.
 ```bash
 git clone https://github.com/husakki/ftl-discord-rich-presence.git
 cd ftl-discord-rich-presence
-./install.sh --no-service
+
+# Ship Banner (default)
+./install.sh --no-service --ship-banner
+
+# Ship Badge
+./install.sh --no-service --ship-badge
 ```
 
 Then set FTL's Steam Launch Options (**Right-click FTL → Properties → Launch Options**) to:
@@ -96,9 +114,12 @@ Most players don't need any config. Create `~/.config/ftl-rpc/config.json` only 
 {
   "save_path": "/path/to/FasterThanLight/continue.sav",
   "poll_interval": 2.0,
-  "client_id": "363414030188150801"
+  "client_id": "363414030188150801",
+  "icon_style": "ship-banner"
 }
 ```
+
+Valid `icon_style` values: `"ship-banner"` (default) or `"ship-badge"` (also configurable via `FTL_ICON_STYLE` or `--icon-style`).
 
 Useful commands for troubleshooting:
 
