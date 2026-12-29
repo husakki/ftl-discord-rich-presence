@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,7 @@ import tempfile
 import threading
 import types
 import unittest
+import uuid
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -57,7 +59,10 @@ from ftl_rpc.config import (
     ICON_STYLE_SHIP_BADGE,
     ICON_STYLE_SHIP_BANNER,
     PROTON_SAVE_REL,
+    WINDOWS_ONEDRIVE_SAVE_REL,
+    WINDOWS_SAVE_REL,
     Config,
+    default_config_path,
     discover_save_path,
     load_config,
     normalize_icon_style,
@@ -65,6 +70,7 @@ from ftl_rpc.config import (
 )
 from ftl_rpc.daemon import (
     FtlRpcDaemon,
+    _find_ftl_pid_windows,
     _normalize_wrap_cmd,
     build_arg_parser,
     build_menu_activity,
@@ -224,6 +230,304 @@ class _MockIPCServer:
                     pass
 
 
+class _WinMockIPCServer:
+    """In-process Windows Named Pipe server simulating Discord IPC."""
+
+    def __init__(
+        self,
+        pipe_path: Path,
+        *,
+        send_ping_before_ack: bool = False,
+        drop_first_set: bool = False,
+    ) -> None:
+        from ctypes import wintypes
+
+        self.pipe_path = pipe_path
+        self.pipe_name = str(pipe_path)
+        self.send_ping_before_ack = send_ping_before_ack
+        self.drop_first_set = drop_first_set
+        self.received: list[tuple[int, dict[str, object]]] = []
+        self.connections = 0
+        self._stop = threading.Event()
+        self._write_lock = threading.Lock()
+        self._active_pipe: int | None = None
+        self._dropped_once = False
+
+        class _OVERLAPPED(ctypes.Structure):
+            _fields_ = [
+                ("Internal", ctypes.c_size_t),
+                ("InternalHigh", ctypes.c_size_t),
+                ("Offset", wintypes.DWORD),
+                ("OffsetHigh", wintypes.DWORD),
+                ("hEvent", wintypes.HANDLE),
+            ]
+
+        self._OVERLAPPED = _OVERLAPPED
+        self._wintypes = wintypes
+        self._invalid_handle = ctypes.c_void_p(-1).value
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateNamedPipeW.argtypes = [
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.LPVOID,
+        ]
+        k32.CreateNamedPipeW.restype = wintypes.HANDLE
+        k32.ConnectNamedPipe.argtypes = [wintypes.HANDLE, ctypes.POINTER(_OVERLAPPED)]
+        k32.ConnectNamedPipe.restype = wintypes.BOOL
+        k32.DisconnectNamedPipe.argtypes = [wintypes.HANDLE]
+        k32.DisconnectNamedPipe.restype = wintypes.BOOL
+        k32.FlushFileBuffers.argtypes = [wintypes.HANDLE]
+        k32.FlushFileBuffers.restype = wintypes.BOOL
+        k32.CreateEventW.argtypes = [
+            wintypes.LPVOID,
+            wintypes.BOOL,
+            wintypes.BOOL,
+            wintypes.LPCWSTR,
+        ]
+        k32.CreateEventW.restype = wintypes.HANDLE
+        k32.ResetEvent.argtypes = [wintypes.HANDLE]
+        k32.ResetEvent.restype = wintypes.BOOL
+        k32.ReadFile.argtypes = [
+            wintypes.HANDLE,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+            ctypes.POINTER(_OVERLAPPED),
+        ]
+        k32.ReadFile.restype = wintypes.BOOL
+        k32.WriteFile.argtypes = [
+            wintypes.HANDLE,
+            wintypes.LPCVOID,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+            ctypes.POINTER(_OVERLAPPED),
+        ]
+        k32.WriteFile.restype = wintypes.BOOL
+        k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        k32.WaitForSingleObject.restype = wintypes.DWORD
+        k32.GetOverlappedResult.argtypes = [
+            wintypes.HANDLE,
+            ctypes.POINTER(_OVERLAPPED),
+            ctypes.POINTER(wintypes.DWORD),
+            wintypes.BOOL,
+        ]
+        k32.GetOverlappedResult.restype = wintypes.BOOL
+        k32.CancelIoEx.argtypes = [wintypes.HANDLE, ctypes.POINTER(_OVERLAPPED)]
+        k32.CancelIoEx.restype = wintypes.BOOL
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        k32.CloseHandle.restype = wintypes.BOOL
+        self._k32 = k32
+
+        self._initial_pipe = self._create_pipe_instance()
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+
+    def _create_pipe_instance(self) -> int:
+        pipe_access_duplex = 0x00000003
+        file_flag_overlapped = 0x40000000
+        pipe_type_byte = 0x00000000
+        pipe_readmode_byte = 0x00000000
+        pipe_wait = 0x00000000
+        handle = self._k32.CreateNamedPipeW(
+            self.pipe_name,
+            pipe_access_duplex | file_flag_overlapped,
+            pipe_type_byte | pipe_readmode_byte | pipe_wait,
+            4,
+            65536,
+            65536,
+            0,
+            None,
+        )
+        if handle == self._invalid_handle:
+            raise OSError(f"CreateNamedPipeW failed (winerr={ctypes.get_last_error()})")
+        return handle
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._thread.join(timeout=3.0)
+
+    def _write_all(self, pipe: int, data: bytes) -> None:
+        with self._write_lock:
+            event = self._k32.CreateEventW(None, True, False, None)
+            try:
+                ov = self._OVERLAPPED(hEvent=event)
+                written = self._wintypes.DWORD(0)
+                ok = self._k32.WriteFile(pipe, data, len(data), ctypes.byref(written), ctypes.byref(ov))
+                if not ok:
+                    err = ctypes.get_last_error()
+                    if err == 997:  # ERROR_IO_PENDING
+                        self._k32.WaitForSingleObject(event, 2000)
+                        self._k32.GetOverlappedResult(pipe, ctypes.byref(ov), ctypes.byref(written), False)
+                    else:
+                        raise OSError(f"Server WriteFile failed (winerr={err})")
+            finally:
+                self._k32.CloseHandle(event)
+
+    def _read_exact(self, pipe: int, size: int, event: int) -> bytes | None:
+        chunks: list[bytes] = []
+        remaining = size
+        while remaining > 0 and not self._stop.is_set():
+            buf = ctypes.create_string_buffer(remaining)
+            self._k32.ResetEvent(event)
+            ov = self._OVERLAPPED(hEvent=event)
+            read_bytes = self._wintypes.DWORD(0)
+            ok = self._k32.ReadFile(pipe, buf, remaining, ctypes.byref(read_bytes), ctypes.byref(ov))
+            if ok:
+                count = read_bytes.value
+            else:
+                err = ctypes.get_last_error()
+                if err == 997:  # ERROR_IO_PENDING
+                    while not self._stop.is_set():
+                        wait_res = self._k32.WaitForSingleObject(event, 100)
+                        if wait_res == 0:
+                            if not self._k32.GetOverlappedResult(
+                                pipe, ctypes.byref(ov), ctypes.byref(read_bytes), False
+                            ):
+                                return None
+                            count = read_bytes.value
+                            break
+                    else:
+                        self._k32.CancelIoEx(pipe, ctypes.byref(ov))
+                        self._k32.GetOverlappedResult(pipe, ctypes.byref(ov), ctypes.byref(read_bytes), True)
+                        return None
+                else:
+                    return None
+            if count == 0:
+                return None
+            chunks.append(buf.raw[:count])
+            remaining -= count
+        return b"".join(chunks) if remaining == 0 else None
+
+    def _recv_frame(self, pipe: int, event: int) -> tuple[int, dict[str, object]] | None:
+        header = self._read_exact(pipe, 8, event)
+        if header is None:
+            return None
+        op, length = decode_header(header)
+        body = self._read_exact(pipe, length, event) if length else b"{}"
+        if body is None:
+            return None
+        return op, json.loads(body.decode("utf-8"))
+
+    def send_unsolicited_ping(self, payload: dict[str, object]) -> None:
+        pipe = self._active_pipe
+        if pipe is not None:
+            self._write_all(pipe, encode_frame(OP_PING, payload))
+
+    def _serve(self) -> None:
+        connect_event = self._k32.CreateEventW(None, True, False, None)
+        read_event = self._k32.CreateEventW(None, True, False, None)
+        next_pipe: int | None = self._initial_pipe
+        try:
+            while not self._stop.is_set():
+                pipe = next_pipe if next_pipe is not None else self._create_pipe_instance()
+                next_pipe = None
+                self._k32.ResetEvent(connect_event)
+                ov = self._OVERLAPPED(hEvent=connect_event)
+                connected = bool(self._k32.ConnectNamedPipe(pipe, ctypes.byref(ov)))
+                if not connected:
+                    err = ctypes.get_last_error()
+                    if err == 535:  # ERROR_PIPE_CONNECTED
+                        connected = True
+                    elif err == 997:  # ERROR_IO_PENDING
+                        while not self._stop.is_set():
+                            if self._k32.WaitForSingleObject(connect_event, 100) == 0:
+                                transferred = self._wintypes.DWORD(0)
+                                connected = bool(
+                                    self._k32.GetOverlappedResult(
+                                        pipe, ctypes.byref(ov), ctypes.byref(transferred), False
+                                    )
+                                )
+                                break
+                        if not connected:
+                            self._k32.CancelIoEx(pipe, ctypes.byref(ov))
+                            transferred = self._wintypes.DWORD(0)
+                            self._k32.GetOverlappedResult(
+                                pipe, ctypes.byref(ov), ctypes.byref(transferred), True
+                            )
+                            self._k32.CloseHandle(pipe)
+                            continue
+                    else:
+                        self._k32.CloseHandle(pipe)
+                        break
+
+                self.connections += 1
+                self._active_pipe = pipe
+                try:
+                    while not self._stop.is_set():
+                        frame = self._recv_frame(pipe, read_event)
+                        if frame is None:
+                            break
+                        op, payload = frame
+                        self.received.append((op, payload))
+                        if op == OP_HANDSHAKE:
+                            self._write_all(
+                                pipe,
+                                encode_frame(
+                                    OP_FRAME,
+                                    {"cmd": "DISPATCH", "evt": "READY", "data": {}},
+                                ),
+                            )
+                        elif op == OP_FRAME and payload.get("cmd") == "SET_ACTIVITY":
+                            if self.drop_first_set and not self._dropped_once:
+                                self._dropped_once = True
+                                # Pre-create next pipe instance before disconnecting so reconnect never races.
+                                next_pipe = self._create_pipe_instance()
+                                break
+                            if self.send_ping_before_ack:
+                                self._write_all(pipe, encode_frame(OP_PING, {"ping": 1}))
+                            self._write_all(
+                                pipe,
+                                encode_frame(
+                                    OP_FRAME,
+                                    {
+                                        "cmd": "SET_ACTIVITY",
+                                        "nonce": payload.get("nonce"),
+                                        "data": payload.get("args"),
+                                    },
+                                ),
+                            )
+                except OSError:
+                    pass
+                finally:
+                    self._active_pipe = None
+                    self._k32.DisconnectNamedPipe(pipe)
+                    self._k32.CloseHandle(pipe)
+        finally:
+            if next_pipe is not None:
+                self._k32.CloseHandle(next_pipe)
+            self._k32.CloseHandle(connect_event)
+            self._k32.CloseHandle(read_event)
+
+
+def _create_mock_ipc_server(
+    tmp_dir: Path,
+    *,
+    send_ping_before_ack: bool = False,
+    drop_first_set: bool = False,
+) -> tuple[Path, _MockIPCServer | _WinMockIPCServer]:
+    if sys.platform == "win32":
+        pipe_path = Path(rf"\\.\pipe\ftl-rpc-test-{os.getpid()}-{uuid.uuid4().hex}")
+        server: _MockIPCServer | _WinMockIPCServer = _WinMockIPCServer(
+            pipe_path,
+            send_ping_before_ack=send_ping_before_ack,
+            drop_first_set=drop_first_set,
+        )
+        return pipe_path, server
+    sock_path = tmp_dir / "discord-ipc-0"
+    return sock_path, _MockIPCServer(
+        sock_path,
+        send_ping_before_ack=send_ping_before_ack,
+        drop_first_set=drop_first_set,
+    )
+
+
 class _FakeIPC:
     """In-memory stub DiscordIPCClient for deterministic daemon tests."""
 
@@ -316,8 +620,37 @@ class TestConfig(unittest.TestCase):
             discovered = discover_save_path(
                 home=tmp_path / "fake_home",
                 extra_steam_roots=[lib_a, lib_b],
+                platform="linux",
             )
             self.assertEqual(discovered, sav_b)
+
+    def test_windows_save_path_and_config_discovery(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            fake_home = tmp_path / "userprofile"
+            appdata = tmp_path / "AppData" / "Roaming"
+
+            cfg_win = default_config_path(env={"APPDATA": str(appdata)}, platform="win32")
+            self.assertEqual(cfg_win, appdata / "ftl-rpc" / "config.json")
+
+            # Default Windows Documents path when nothing exists yet
+            default_sav = discover_save_path(home=fake_home, env={}, platform="win32")
+            self.assertEqual(default_sav, fake_home / WINDOWS_SAVE_REL)
+
+            # OneDrive Documents fallback when standard Documents has no save
+            onedrive_sav = fake_home / WINDOWS_ONEDRIVE_SAVE_REL
+            onedrive_sav.parent.mkdir(parents=True, exist_ok=True)
+            onedrive_sav.write_bytes(b"onedrive-save")
+            discovered_od = discover_save_path(home=fake_home, env={}, platform="win32")
+            self.assertEqual(discovered_od, onedrive_sav)
+
+            # Standard Documents save preferred when newer
+            std_sav = fake_home / WINDOWS_SAVE_REL
+            std_sav.parent.mkdir(parents=True, exist_ok=True)
+            std_sav.write_bytes(b"standard-save")
+            os.utime(std_sav, (onedrive_sav.stat().st_atime + 10, onedrive_sav.stat().st_mtime + 10))
+            discovered_std = discover_save_path(home=fake_home, env={}, platform="win32")
+            self.assertEqual(discovered_std, std_sav)
 
 
 class TestDiscordIPC(unittest.TestCase):
@@ -330,8 +663,8 @@ class TestDiscordIPC(unittest.TestCase):
         self.assertEqual(json.loads(frame[8:].decode("utf-8")), payload)
 
     def test_ipc_path_discovery(self) -> None:
-        paths = discover_ipc_paths(env={"XDG_RUNTIME_DIR": "/run/user/1000"})
-        as_str = [str(p) for p in paths]
+        paths = discover_ipc_paths(env={"XDG_RUNTIME_DIR": "/run/user/1000"}, platform="linux")
+        as_str = [p.as_posix() for p in paths]
         self.assertIn("/run/user/1000/discord-ipc-0", as_str)
         self.assertIn("/run/user/1000/app/com.discordapp.Discord/discord-ipc-0", as_str)
         self.assertIn("/run/user/1000/app/dev.vencord.Vesktop/discord-ipc-0", as_str)
@@ -339,24 +672,28 @@ class TestDiscordIPC(unittest.TestCase):
         self.assertIn("/run/user/1000/snap.discord/discord-ipc-0", as_str)
         self.assertIn("/tmp/discord-ipc-9", as_str)
 
+        win_paths = [str(p) for p in discover_ipc_paths(platform="win32")]
+        self.assertEqual(len(win_paths), 10)
+        self.assertEqual(win_paths[0], r"\\.\pipe\discord-ipc-0")
+        self.assertEqual(win_paths[9], r"\\.\pipe\discord-ipc-9")
+
     def test_handshake_set_activity_ping_pong_and_clear(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            sock_path = Path(tmp) / "discord-ipc-0"
-            server = _MockIPCServer(sock_path, send_ping_before_ack=True)
+            endpoint, server = _create_mock_ipc_server(Path(tmp), send_ping_before_ack=True)
             server.start()
             try:
                 client = DiscordIPCClient(
-                    DEFAULT_CLIENT_ID, timeout=2.0, socket_paths=[sock_path]
+                    DEFAULT_CLIENT_ID, timeout=2.0, socket_paths=[endpoint]
                 )
                 self.assertTrue(client.connect())
                 self.assertTrue(client.set_activity({"details": "Kestrel Type A"}, pid=4242))
 
                 # Unsolicited ping handled without blocking
                 server.send_unsolicited_ping({"nonce": "keepalive"})
-                # Wait briefly for ping to arrive on socket buffer
+                # Wait briefly for ping to arrive on IPC buffer
                 threading.Event().wait(0.05)
                 client.poll_incoming()
-                # Second poll with empty socket returns immediately
+                # Second poll with empty buffer returns immediately
                 client.poll_incoming()
 
                 self.assertTrue(client.clear_activity(pid=4242))
@@ -376,12 +713,11 @@ class TestDiscordIPC(unittest.TestCase):
 
     def test_reconnect_on_broken_pipe_or_eof(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            sock_path = Path(tmp) / "discord-ipc-0"
-            server = _MockIPCServer(sock_path, drop_first_set=True)
+            endpoint, server = _create_mock_ipc_server(Path(tmp), drop_first_set=True)
             server.start()
             try:
                 client = DiscordIPCClient(
-                    DEFAULT_CLIENT_ID, timeout=2.0, socket_paths=[sock_path]
+                    DEFAULT_CLIENT_ID, timeout=2.0, socket_paths=[endpoint]
                 )
                 self.assertTrue(client.connect())
                 self.assertTrue(client.set_activity({"details": "Recovered"}, pid=999))
@@ -547,6 +883,19 @@ class TestProcessDetection(unittest.TestCase):
             proc_root = Path(tmp)
             self._make_proc(proc_root, 405, "wrapper", ["/games/FTL/FTL.x86"])
             self.assertEqual(find_ftl_pid(proc_root=proc_root, self_pid=9999), 405)
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows Toolhelp32 test")
+    def test_windows_toolhelp32_process_detection(self) -> None:
+        exe_name = Path(sys.executable).name.lower()
+        found = _find_ftl_pid_windows(self_pid=0, target_names=frozenset({exe_name}))
+        self.assertIsNotNone(found)
+        self.assertGreater(found, 0)  # type: ignore[arg-type]
+        self.assertIsNone(
+            _find_ftl_pid_windows(
+                self_pid=os.getpid(),
+                target_names=frozenset({"__nonexistent_ftl_test_proc__.exe"}),
+            )
+        )
 
 
 class TestFtlRpcDaemon(unittest.TestCase):
@@ -724,6 +1073,7 @@ class TestFtlRpcDaemon(unittest.TestCase):
 
 
 class TestInstallScript(unittest.TestCase):
+    @unittest.skipIf(sys.platform == "win32", "POSIX install.sh test")
     def test_install_style_flags_and_config_persistence(self) -> None:
         install_sh = REPO_ROOT / "install.sh"
         with tempfile.TemporaryDirectory() as tmp:
@@ -781,6 +1131,57 @@ class TestInstallScript(unittest.TestCase):
             data = json.loads(cfg_file.read_text(encoding="utf-8"))
             self.assertEqual(data["poll_interval"], 4.0)
             self.assertEqual(data["icon_style"], ICON_STYLE_SHIP_BANNER)
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows install.ps1 test")
+    def test_windows_install_ps1_flags_and_config_persistence(self) -> None:
+        install_ps1 = REPO_ROOT / "install.ps1"
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_appdata = Path(tmp) / "AppData" / "Roaming"
+            fake_appdata.mkdir(parents=True, exist_ok=True)
+            env = {**os.environ, "APPDATA": str(fake_appdata)}
+
+            def _run_ps1(*args: str) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    [
+                        "powershell",
+                        "-NoProfile",
+                        "-ExecutionPolicy",
+                        "Bypass",
+                        "-File",
+                        str(install_ps1),
+                        *args,
+                    ],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                )
+
+            conflict = _run_ps1("-ShipBanner", "-ShipBadge", "-DryRun")
+            self.assertNotEqual(conflict.returncode, 0)
+            self.assertIn("Cannot combine", conflict.stderr)
+
+            cfg_file = fake_appdata / "ftl-rpc" / "config.json"
+            cfg_file.parent.mkdir(parents=True, exist_ok=True)
+            cfg_file.write_text(json.dumps({"poll_interval": 4.0}) + "\n", encoding="utf-8")
+
+            res_badge = _run_ps1("-NoService", "-ShipBadge")
+            self.assertEqual(res_badge.returncode, 0, res_badge.stderr)
+            self.assertIn("ship-badge", res_badge.stdout)
+            self.assertIn("ftl-discord-rpc.pyw", res_badge.stdout)
+            data = json.loads(cfg_file.read_text(encoding="utf-8"))
+            self.assertEqual(data["poll_interval"], 4.0)
+            self.assertEqual(data["icon_style"], ICON_STYLE_SHIP_BADGE)
+
+            res_banner = _run_ps1("-NoService", "-ShipBanner")
+            self.assertEqual(res_banner.returncode, 0, res_banner.stderr)
+            self.assertIn("ship-banner", res_banner.stdout)
+            data = json.loads(cfg_file.read_text(encoding="utf-8"))
+            self.assertEqual(data["poll_interval"], 4.0)
+            self.assertEqual(data["icon_style"], ICON_STYLE_SHIP_BANNER)
+
+            res_dry = _run_ps1("-DryRun", "-ShipBadge")
+            self.assertEqual(res_dry.returncode, 0, res_dry.stderr)
+            self.assertIn("FTL Discord RPC.lnk", res_dry.stdout)
 
 
 if __name__ == "__main__":
